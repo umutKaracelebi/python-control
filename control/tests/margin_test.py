@@ -373,6 +373,27 @@ def test_stability_margins_discrete(cnum, cden, dt,
         out = stability_margins(tf)
     assert_allclose(out, ref, rtol=rtol)
 
+
+@pytest.mark.parametrize(
+    'cnum, cden, dt, gm_ref',
+    [( # L(-1) = -2/3, so the gain margin is 3/2
+      [1.], [1., -0.5], 1, 1.5),
+     ( # L(-1) = -1, so the gain margin is 1
+      [1.5], [1., -0.5], 1, 1.),
+     ( # L(-1) = -0.5, so the gain margin is 2
+      [0.4], [1., 0.2], 1, 2.)])
+@pytest.mark.parametrize('method', ['poly', 'best', 'frd'])
+def test_stability_margins_discrete_nyquist(cnum, cden, dt, gm_ref, method):
+    """Gain margin for a discrete-time loop whose phase crosses -180 degrees at
+    the Nyquist frequency w = pi/dt, where L(exp(1j*pi)) is negative real.
+    The crossover on the boundary z = -1 used to be dropped, giving gm = inf.
+    """
+    tf = TransferFunction(cnum, cden, dt)
+    gm, pm, sm, wpc, wgc, wms = stability_margins(tf, method=method)
+    assert_allclose(gm, gm_ref, rtol=1e-6)
+    assert_allclose(wpc, np.pi / dt, rtol=1e-6)
+
+
 def test_siso_disk_margin():
     # Frequencies of interest
     omega = np.logspace(-1, 2, 1001)

@@ -97,17 +97,25 @@ def _poly_z_invz(sys):
     return num, den, num_inv_zp, den_inv_zq, p_q, sys.dt
 
 
-def _z_filter(z, dt, eps):
+def _z_filter(z, dt, eps, include_nyquist=False):
     # z = exp(1J w dt)
     # |z| == 1 with some float precision tolerance
     z = z[np.abs(np.abs(z) - 1.) < eps]
     zarg = np.angle(z)
-    zidx = (0 <= zarg) * (zarg < np.pi)
+    # Keep roots in the upper half of the unit circle.  The Nyquist point
+    # z = exp(1j*pi) is its own complex conjugate and a valid discrete-time
+    # crossover, but sits on the boundary zarg == pi, so it is only included
+    # when explicitly requested (the strict zarg < pi bound drops it).
+    if include_nyquist:
+        zidx = (0 <= zarg) * (zarg <= np.pi)
+    else:
+        zidx = (0 <= zarg) * (zarg < np.pi)
     omega = zarg[zidx] / dt
     return z[zidx], omega
 
 
-def _poly_z_real_crossing(num, den, num_inv_zp, den_inv_zq, p_q, dt, epsw):
+def _poly_z_real_crossing(num, den, num_inv_zp, den_inv_zq, p_q, dt, epsw,
+                          include_nyquist=False):
     # H(z)==H(1/z), num(z)*den(1/z) == num(1/z)*den(z)
     p1 = np.polymul(num, den_inv_zq)
     p2 = np.polymul(num_inv_zp, den)
@@ -117,7 +125,7 @@ def _poly_z_real_crossing(num, den, num_inv_zp, den_inv_zq, p_q, dt, epsw):
         p2 = np.polymul(p2, x)
     z = np.roots(np.polysub(p1, p2))
     eps = np.finfo(float).eps**(1 / len(p2))
-    z, w = _z_filter(z, dt, eps)
+    z, w = _z_filter(z, dt, eps, include_nyquist=include_nyquist)
     z = z[w >= epsw]
     w = w[w >= epsw]
     return z, w
@@ -332,7 +340,8 @@ def stability_margins(sysdata, returnall=False, epsw=0.0, method='best'):
         else:  # Discrete Time
             zargs = _poly_z_invz(sys)
             # gain margin
-            z, w_180 = _poly_z_real_crossing(*zargs, epsw=epsw)
+            z, w_180 = _poly_z_real_crossing(
+                *zargs, epsw=epsw, include_nyquist=True)
             w180_resp = sys(z)
 
             # phase margin
@@ -381,6 +390,17 @@ def stability_margins(sysdata, returnall=False, epsw=0.0, method='best'):
             [sp.optimize.brentq(_arg, sys.omega[i], sys.omega[i+1])
              for i in widx])
         w180_resp = sys(1j * w_180)
+
+        # For discrete-time systems the Nyquist frequency w = pi/dt is the
+        # upper end of the frequency range, so a phase crossover located
+        # there is not an interior sign change of _arg above.  Add it
+        # explicitly when L(exp(1j*pi)) lies on the negative real axis.
+        if sys.isdtime():
+            w_nyquist = np.pi / sys.dt
+            resp_nyquist = sys(1j * w_nyquist)
+            if np.real(resp_nyquist) <= 0.:
+                w_180 = np.append(w_180, w_nyquist)
+                w180_resp = np.append(w180_resp, resp_nyquist)
 
         # Find all crossings, note that this depends on omega having
         # a correct range
